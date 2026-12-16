@@ -3491,8 +3491,9 @@ function applyDetail(){
           if(info.kaisatsuDateStr)recs[idx]._kaisatsuDate=info.kaisatsuDateStr;
           if(info.keiyakuDateStr)recs[idx]._keiyakuDate=info.keiyakuDateStr;
           // 更新日は変更しない（開札日のまま）
-        } else if(recs[idx]._status==='kaisatsu'&&info.rakusatsuPrice){
-          // 開札済の場合: 公告名が100%一致する場合のみ落札金額を更新
+        } else if(recs[idx]._status==='kaisatsu'){
+          // 開札済の場合: 公告名が100%一致する場合のみ落札情報を更新
+          // （以前は落札価格がないテキストだとここに入らず、「kaisatsuのため…公告CSVで紐づけて」という誤った案内でスキップしていた）
           const koukouName=(recs[idx]._koukokuName||recs[idx].name).trim();
           const infoName=info.name.trim();
           const stripK=n=>n.replace(/[\s\u3000　]+/g,'').replace(/令和\d+年度/g,'').replace(/R\d+/gi,'').replace(/^(【[^】]*】\s*)+/,'');
@@ -3509,7 +3510,7 @@ function applyDetail(){
           }
         } else {
           // 発注予定・その他はスキップ
-          const statusLabel=!recs[idx]._status?'発注予定':recs[idx]._status;
+          const statusLabel=!recs[idx]._status?'発注予定':({koukoku:'公告中',kaisatsu:'開札済'}[recs[idx]._status]||recs[idx]._status);
           notFound.push(info.name+'（'+statusLabel+'のため開札情報をスキップ。先に公告CSVで紐づけてください）');
           continue;
         }
