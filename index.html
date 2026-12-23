@@ -512,10 +512,12 @@
       <span class="section-title" id="activeLabel">全件表示</span>
       <span class="result-count" id="resultCount"></span>
     </div>
+    <!-- 判定の一括変更バー（編集可能なアカウントで1件以上選んだときだけ表示） -->
+    <div id="bulkBar" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;background:#eef3ff;border:1px solid #b9cdf0;border-radius:6px;padding:8px 12px;margin-bottom:8px;font-size:13px"></div>
     <div class="table-wrapper">
       <table>
         <thead><tr>
-          <th style="width:32px"></th>
+          <th style="width:32px;text-align:center"><input type="checkbox" id="selAllShown" class="sel-ctl" title="表示中の案件をすべて選択" onclick="event.stopPropagation()" onchange="selectShown(this.checked)" style="display:none;cursor:pointer;accent-color:var(--accent)"></th>
           <th style="width:100px;text-align:center">判定</th>
           <th style="width:52px">状態</th>
           <th style="width:230px" onclick="sortBy('org')">発注機関</th>
@@ -566,6 +568,14 @@
       <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border:1px solid var(--border);border-radius:4px;cursor:pointer;background:var(--surface)"><input type="checkbox" id="chartBidBid" onchange="drawChart()"> 📌 入札予定</label>
       <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border:1px solid var(--border);border-radius:4px;cursor:pointer;background:var(--surface)"><input type="checkbox" id="chartBidPass" onchange="drawChart()"> 🚫 回避</label>
       <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border:1px solid var(--border);border-radius:4px;cursor:pointer;background:var(--surface)"><input type="checkbox" id="chartBidOut" onchange="drawChart()"> ⛔ 対象外</label>
+    </div>
+    <!-- 受注結果（開札済の案件を、落札者・入札参加者から自動判定） -->
+    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:-4px 0 12px">
+      <label style="font-size:12px;color:var(--text2)" title="開札済の案件だけが対象です。落札者・入札参加者の登録内容から自動で判定します">受注結果：</label>
+      <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border:1px solid var(--border);border-radius:4px;cursor:pointer;background:var(--surface)" title="落札者が自社（自社を含むJVも含む）"><input type="checkbox" id="chartResWin" onchange="drawChart()"> 🏆 受注 <span id="chartResWinN" style="color:var(--text3)"></span></label>
+      <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border:1px solid var(--border);border-radius:4px;cursor:pointer;background:var(--surface)" title="自社が入札参加者にいて落札者は他社、または判定が入札予定で落札者が他社"><input type="checkbox" id="chartResLose" onchange="drawChart()"> ❌ 失注 <span id="chartResLoseN" style="color:var(--text3)"></span></label>
+      <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border:1px solid var(--border);border-radius:4px;cursor:pointer;background:var(--surface)" title="開札済だが、落札者も入札参加者もまだ登録されていない（不調不落は除く）"><input type="checkbox" id="chartResUnknown" onchange="drawChart()"> ❔ 結果未入力 <span id="chartResUnknownN" style="color:var(--text3)"></span></label>
+      <span id="ownCompanyLabel" style="font-size:11px;color:var(--text3);margin-left:6px"></span>
     </div>
     <div style="margin-bottom:12px;">
       <div style="font-size:12px;color:var(--text2);margin-bottom:6px;">
@@ -3900,6 +3910,7 @@ function applyFilters(){
   renderTable(filtered);
   _lastFilteredList=filtered;
   document.getElementById('resultCount').textContent=filtered.length+'件';
+  updateBulkBar();
 }
 function sortBy(col){if(sc===col)sd=sd==='asc'?'desc':'asc';else{sc=col;sd='desc';}applyFilters();}
 function toggleRow(id){if(ex.has(id))ex.delete(id);else ex.add(id);renderTable(_lastFilteredList);}
@@ -4391,7 +4402,7 @@ function renderTable(data){
     const outline=getOutline(r);
     const periodDisp=addYear(r,r.period);
     h+=`<tr class="${isN?'is-new':''}${r._bid?' bid-checked':''}${r._status==='koukoku'?' is-koukoku':''}${r._status==='kaisatsu'?' is-kaisatsu':''}" style="cursor:pointer" onclick="if(window.innerWidth<=768)toggleRow('${r.id}')">
-      <td><div class="tdi" style="padding:8px 4px 8px 8px;text-align:center"><button class="exp-btn${isO?' open':''}" onclick="event.stopPropagation();toggleRow('${r.id}')">▶</button></div></td>
+      <td><div class="tdi" style="padding:8px 4px 8px 8px;text-align:center;display:flex;align-items:center;justify-content:center;gap:2px">${window._canEdit?'<input type="checkbox" class="row-sel" data-id="'+r.id+'"'+(window._selIds.has(r.id)?' checked':'')+' onclick="event.stopPropagation()" onchange="toggleSel(this.dataset.id,this.checked)" title="一括変更の対象に選ぶ" style="cursor:pointer;accent-color:var(--accent);margin:0">':''}<button class="exp-btn${isO?' open':''}" onclick="event.stopPropagation();toggleRow('${r.id}')">▶</button></div></td>
       <td><div class="tdi" style="text-align:center;padding:4px 2px"><select class="judgment-select j-${r._judgment||'none'}" onclick="event.stopPropagation()" onchange="setJudgment('${r.id}',this.value,event)" title="入札判定を設定">
         <option value=""${!r._judgment||r._judgment==='pending'||(r._judgment==='')?'  selected':''}>―</option>
         <option value="bid"${r._judgment==='bid'?' selected':''}>📌 入札予定</option>
@@ -4454,9 +4465,65 @@ function renderLoadMoreBar(total,shownCount){
     bar.innerHTML='';
   }
 }
+// ─── 判定の一括変更 ─────────────────
+window._selIds=window._selIds||new Set();
+function toggleSel(id,on){if(on)window._selIds.add(id);else window._selIds.delete(id);updateBulkBar();}
+function selectShown(on){
+  // 表示中（描画済み）の行を選択／解除
+  document.querySelectorAll('#tableBody .row-sel').forEach(cb=>{cb.checked=on;if(on)window._selIds.add(cb.dataset.id);else window._selIds.delete(cb.dataset.id);});
+  updateBulkBar();
+}
+function selectAllFiltered(){
+  (_lastFilteredList||[]).forEach(r=>window._selIds.add(r.id));
+  document.querySelectorAll('#tableBody .row-sel').forEach(cb=>cb.checked=true);
+  updateBulkBar();
+}
+function clearSel(){window._selIds.clear();document.querySelectorAll('#tableBody .row-sel').forEach(cb=>cb.checked=false);updateBulkBar();}
+function updateBulkBar(){
+  const bar=document.getElementById('bulkBar'),all=document.getElementById('selAllShown');
+  if(all){
+    all.style.display=window._canEdit?'inline-block':'none';
+    const cbs=[...document.querySelectorAll('#tableBody .row-sel')];
+    const n=cbs.filter(c=>c.checked).length;
+    all.checked=cbs.length>0&&n===cbs.length;all.indeterminate=n>0&&n<cbs.length;
+  }
+  if(!bar)return;
+  // 削除済みの案件は選択から外す
+  const ids=new Set(recs.map(r=>r.id));[...window._selIds].forEach(id=>{if(!ids.has(id))window._selIds.delete(id);});
+  const n=window._selIds.size;
+  if(!window._canEdit||!n){bar.style.display='none';return;}
+  const total=(_lastFilteredList||[]).length;
+  const notAll=total>n&&(_lastFilteredList||[]).some(r=>!window._selIds.has(r.id));
+  bar.style.display='flex';
+  bar.innerHTML='<b>'+n+'件を選択中</b>'
+    +'<span style="color:var(--text2)">判定を</span>'
+    +'<select id="bulkJudgment" style="padding:4px 8px;border:1px solid var(--border);border-radius:4px;font-size:13px">'
+    +'<option value="bid">📌 入札予定</option><option value="pass">🚫 回避</option><option value="out">⛔ 対象外</option><option value="">― 未設定に戻す</option></select>'
+    +'<button class="btn btn-primary" style="font-size:12px;padding:4px 12px" onclick="applyBulkJudgment()">に変更</button>'
+    +(notAll?'<a href="javascript:void(0)" onclick="selectAllFiltered()" style="font-size:12px;margin-left:4px">絞り込み結果の'+total+'件すべてを選択</a>':'')
+    +'<a href="javascript:void(0)" onclick="clearSel()" style="font-size:12px;margin-left:auto">選択を解除</a>';
+}
+function applyBulkJudgment(){
+  if(!window._canEdit){showToast('編集可能なアカウントのみ利用できます','warn');return;}
+  const val=(document.getElementById('bulkJudgment')||{}).value||'';
+  const targets=recs.filter(r=>window._selIds.has(r.id));
+  if(!targets.length)return;
+  const label={bid:'📌 入札予定',pass:'🚫 回避',out:'⛔ 対象外','':'― 未設定'}[val];
+  if(!confirm(targets.length+'件の判定を「'+label+'」に変更します。よろしいですか？'))return;
+  targets.forEach(rec=>{
+    // 1件ずつの変更（setJudgment）と同じ処理：入札予定と_bidフラグを連動
+    if(val==='bid')rec._bid=true;
+    else if(rec._judgment==='bid')rec._bid=false;
+    rec._judgment=val||null;
+  });
+  window._selIds.clear();
+  save();rebuild();
+  showToast(targets.length+'件の判定を「'+label+'」に変更しました','success');
+}
 function loadMoreRows(){
   _renderLimit+=200;
   renderTable(_lastFilteredList);
+  updateBulkBar();
 }
 function esc(s){return(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 // 内容変更の取込みで実際に値が変わったフィールドを赤字で強調表示する
@@ -4658,6 +4725,50 @@ function chartSelAll(val){
   document.querySelectorAll('#chartOrgList input[type=checkbox]').forEach(cb=>cb.checked=val);
   drawChart();
 }
+// ─── 自社の受注結果（受注・失注・結果未入力）の自動判定 ─────────
+// 自社は「anken/ownCompany」に保存（既定：豊国工業）。JV（共同企業体）の構成企業も自社として扱う
+window._ownCompany=(()=>{try{return localStorage.getItem('ownCompany')||'豊国工業';}catch(e){return '豊国工業';}})();
+function ownGroup(){
+  const name=window._ownCompany||'豊国工業';
+  const g=JUCHU_COMPANIES.find(c=>c.label===name);
+  if(g)return g;
+  const core=name.replace(/株式会社|（株）|\(株\)|㈱/g,'').trim();
+  return {keys:[core],abbrevKeys:[core],label:name};
+}
+function isOwnCompany(n){return !!n&&marketPresetMatch(n,ownGroup());}
+// 戻り値：'win'（受注）／'lose'（失注）／'unknown'（結果未入力）／null（対象外：未開札・不調不落・自社の参加記録なし）
+function ownResult(r){
+  if(r._status!=='kaisatsu')return null;
+  const sha=String(r.rakusatsuSha||'').trim();
+  const bidders=(r._bidders||[]).filter(b=>b&&b.name);
+  if(sha&&isOwnCompany(sha))return 'win';
+  if(bidders.some(b=>isOwnCompany(b.name)))return 'lose';
+  if(sha&&r._judgment==='bid')return 'lose';
+  if(!sha&&!bidders.length&&!r._futyo)return 'unknown';
+  return null;
+}
+function renderOwnCompanyLabel(){
+  const el=document.getElementById('ownCompanyLabel');
+  if(!el)return;
+  el.innerHTML='自社：'+esc(window._ownCompany)+'（JV含む）'+(window._canEdit?' <a href="javascript:void(0)" onclick="changeOwnCompany()" style="font-size:11px">変更</a>':'');
+}
+function setOwnCompany(name,persist){
+  window._ownCompany=name;
+  try{localStorage.setItem('ownCompany',name);}catch(e){}
+  if(persist&&window._fbReady&&window._fbDb&&window._loggedIn)fbSafeSet('anken/ownCompany',name).catch(e=>showToast('⚠️ 自社の設定を保存できませんでした：'+(e&&e.message||e),'warn'));
+}
+function changeOwnCompany(){
+  if(!window._canEdit){showToast('編集可能なアカウントのみ変更できます','warn');return;}
+  const list=JUCHU_COMPANIES.map((c,i)=>(i+1)+'. '+c.label).join('\n');
+  const v=prompt('自社として扱う会社を番号で選ぶか、会社名を入力してください（JVの構成企業も自社として扱います）\n\n'+list,window._ownCompany);
+  if(v===null)return;
+  const t=v.trim();if(!t)return;
+  const n=/^\d+$/.test(t)?JUCHU_COMPANIES[+t-1]?.label:t;
+  if(!n){showToast('番号が正しくありません','warn');return;}
+  setOwnCompany(n,true);
+  drawChart();
+  showToast('自社を「'+n+'」に変更しました','success');
+}
 function closeChart(){document.getElementById('chartModal').style.display='none';}
 function drawChart(){
   const mode=document.getElementById('chartMode').value;
@@ -4690,6 +4801,15 @@ function drawChart(){
     if(bidOut&&r._judgment==='out')return true;
     return false;
   });}
+  // 受注結果フィルター（複数選択）。件数は受注結果で絞る前の条件で数える
+  {
+    const cnt={win:0,lose:0,unknown:0};
+    data.forEach(r=>{const k=ownResult(r);if(k&&k in cnt)cnt[k]++;});
+    [['Win','win'],['Lose','lose'],['Unknown','unknown']].forEach(([a,k])=>{const el=document.getElementById('chartRes'+a+'N');if(el)el.textContent='('+cnt[k]+')';});
+    renderOwnCompanyLabel();
+    const sel=[['chartResWin','win'],['chartResLose','lose'],['chartResUnknown','unknown']].filter(([id])=>document.getElementById(id)?.checked).map(([,k])=>k);
+    if(sel.length)data=data.filter(r=>sel.includes(ownResult(r)));
+  }
 
   // X軸: チェックされた発注者（チェックなしなら全発注者）
   const orgOrder=['北海道開発局','東北地整','関東地整','北陸地整','中部地整','近畿地整','中国地整','四国地整','九州地整'];
@@ -5445,6 +5565,7 @@ function startApp(){
   // Firebase準備完了後に自動同期
   function onFirebaseReady(){
     verifySessionStillValid();
+    window._fbGet(window._fbRef(window._fbDb,'anken/ownCompany')).then(sn=>{const v=sn.val();if(typeof v==='string'&&v.trim())setOwnCompany(v.trim(),false);}).catch(()=>{});
     {const ss=loadSession();if(ss&&ss.username)recordUsage(ss.username);}
     const db=window._fbDb,r=window._fbRef,g=window._fbGet;
     fbReadRecsJson().then(fbData=>{
