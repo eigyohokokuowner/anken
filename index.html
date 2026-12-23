@@ -512,7 +512,7 @@
       <span class="section-title" id="activeLabel">全件表示</span>
       <span class="result-count" id="resultCount"></span>
     </div>
-    <!-- 判定の一括変更バー（編集可能なアカウントで1件以上選んだときだけ表示） -->
+    <!-- 判定の一括変更バー（ログイン中に1件以上選んだときだけ表示。閲覧のみのアカウントも利用可） -->
     <div id="bulkBar" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;background:#eef3ff;border:1px solid #b9cdf0;border-radius:6px;padding:8px 12px;margin-bottom:8px;font-size:13px"></div>
     <div class="table-wrapper">
       <table>
@@ -4402,7 +4402,7 @@ function renderTable(data){
     const outline=getOutline(r);
     const periodDisp=addYear(r,r.period);
     h+=`<tr class="${isN?'is-new':''}${r._bid?' bid-checked':''}${r._status==='koukoku'?' is-koukoku':''}${r._status==='kaisatsu'?' is-kaisatsu':''}" style="cursor:pointer" onclick="if(window.innerWidth<=768)toggleRow('${r.id}')">
-      <td><div class="tdi" style="padding:8px 4px 8px 8px;text-align:center;display:flex;align-items:center;justify-content:center;gap:2px">${window._canEdit?'<input type="checkbox" class="row-sel" data-id="'+r.id+'"'+(window._selIds.has(r.id)?' checked':'')+' onclick="event.stopPropagation()" onchange="toggleSel(this.dataset.id,this.checked)" title="一括変更の対象に選ぶ" style="cursor:pointer;accent-color:var(--accent);margin:0">':''}<button class="exp-btn${isO?' open':''}" onclick="event.stopPropagation();toggleRow('${r.id}')">▶</button></div></td>
+      <td><div class="tdi" style="padding:8px 4px 8px 8px;text-align:center;display:flex;align-items:center;justify-content:center;gap:2px">${window._loggedIn?'<input type="checkbox" class="row-sel" data-id="'+r.id+'"'+(window._selIds.has(r.id)?' checked':'')+' onclick="event.stopPropagation()" onchange="toggleSel(this.dataset.id,this.checked)" title="一括変更の対象に選ぶ" style="cursor:pointer;accent-color:var(--accent);margin:0">':''}<button class="exp-btn${isO?' open':''}" onclick="event.stopPropagation();toggleRow('${r.id}')">▶</button></div></td>
       <td><div class="tdi" style="text-align:center;padding:4px 2px"><select class="judgment-select j-${r._judgment||'none'}" onclick="event.stopPropagation()" onchange="setJudgment('${r.id}',this.value,event)" title="入札判定を設定">
         <option value=""${!r._judgment||r._judgment==='pending'||(r._judgment==='')?'  selected':''}>―</option>
         <option value="bid"${r._judgment==='bid'?' selected':''}>📌 入札予定</option>
@@ -4482,7 +4482,7 @@ function clearSel(){window._selIds.clear();document.querySelectorAll('#tableBody
 function updateBulkBar(){
   const bar=document.getElementById('bulkBar'),all=document.getElementById('selAllShown');
   if(all){
-    all.style.display=window._canEdit?'inline-block':'none';
+    all.style.display=window._loggedIn?'inline-block':'none';
     const cbs=[...document.querySelectorAll('#tableBody .row-sel')];
     const n=cbs.filter(c=>c.checked).length;
     all.checked=cbs.length>0&&n===cbs.length;all.indeterminate=n>0&&n<cbs.length;
@@ -4491,7 +4491,7 @@ function updateBulkBar(){
   // 削除済みの案件は選択から外す
   const ids=new Set(recs.map(r=>r.id));[...window._selIds].forEach(id=>{if(!ids.has(id))window._selIds.delete(id);});
   const n=window._selIds.size;
-  if(!window._canEdit||!n){bar.style.display='none';return;}
+  if(!window._loggedIn||!n){bar.style.display='none';return;}
   const total=(_lastFilteredList||[]).length;
   const notAll=total>n&&(_lastFilteredList||[]).some(r=>!window._selIds.has(r.id));
   bar.style.display='flex';
@@ -4504,7 +4504,8 @@ function updateBulkBar(){
     +'<a href="javascript:void(0)" onclick="clearSel()" style="font-size:12px;margin-left:auto">選択を解除</a>';
 }
 function applyBulkJudgment(){
-  if(!window._canEdit){showToast('編集可能なアカウントのみ利用できます','warn');return;}
+  // 判定は1件ずつの変更（setJudgment）と同じく、閲覧のみのアカウントでも変更できる
+  if(!window._loggedIn){showToast('判定の変更にはログインが必要です','warn');return;}
   const val=(document.getElementById('bulkJudgment')||{}).value||'';
   const targets=recs.filter(r=>window._selIds.has(r.id));
   if(!targets.length)return;
