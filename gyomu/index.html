@@ -201,6 +201,11 @@
     .approval-box { width:95vw !important; max-width:95vw !important; padding:12px !important; }
   }
   .mobile-judgment-label{display:none;}
+  .bulk-chk{width:14px;height:14px;cursor:pointer;accent-color:var(--accent);vertical-align:middle;margin:0 2px 0 0;}
+  #bulkBar{display:none;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 12px;margin-bottom:8px;border:1px solid var(--accent-mid);border-radius:8px;background:var(--accent-light);font-size:12px;color:var(--text);}
+  #bulkBar.show{display:flex;}
+  #bulkBar .bulk-msg{font-weight:600;color:var(--accent);margin-right:4px;}
+  @media (max-width: 768px){ #bulkBar{display:none !important;} }
 </style>
 </head>
 <body>
@@ -288,7 +293,7 @@
         <div style="font-size:11px;color:var(--text3);line-height:1.6;margin-bottom:8px">
           i-ppi.jpの案件詳細ページ、または「入札の経過（業務）案件概要」ページのテキストをコピーして貼り付けてください。<br>
           「業務内容を反映」：業務名が完全一致する案件に業務内容を保存します（判定も自動で追跡案件に）。業務名は貼り付けテキストから自動認識します。認識できない場合は、上の「業務名」欄に案件名を入力すると、貼り付けテキスト全体を業務内容として保存します。<br>
-          「落札者名を反映」：業務名称・公告日の両方が完全一致する開札済案件に、落札者名を保存します（落札者名が空欄の場合は契約者名を登録）。
+          「落札者名を反映」：業務名称・公告日の両方が完全一致する案件（開札済を優先。公告中でも可）に、落札者名を保存します（落札者名が空欄の場合は契約者名を登録）。
         </div>
         <input id="gyomuNameIn" type="text" placeholder="業務名（任意）：自動で認識できないときだけ、案件一覧の案件名を貼り付け" style="width:100%;box-sizing:border-box;padding:8px 10px;margin-bottom:6px;border:1px solid var(--border);border-radius:8px;font-size:12px;font-family:inherit;color:var(--text);background:var(--bg);outline:none;">
         <textarea id="gyomuDetailTA" style="width:100%;height:110px;padding:10px;border:1px solid var(--border);border-radius:8px;font-size:12px;font-family:inherit;color:var(--text);background:var(--bg);resize:vertical;outline:none;line-height:1.6;" placeholder="ここに業務内容（または詳細ページ全体）のテキストを貼り付け"></textarea>
@@ -331,10 +336,11 @@
       <div style="font-size:13px;font-weight:600;color:var(--text2)">全件表示</div>
       <span class="result-count" id="resultCount"></span>
     </div>
+    <div id="bulkBar"></div>
     <div class="table-wrapper">
       <table>
         <thead><tr>
-          <th style="width:30px"></th>
+          <th style="width:48px"><input type="checkbox" id="bulkAllChk" class="bulk-chk" title="表示中の未設定案件をすべて選択" onclick="toggleBulkAll(this.checked)"></th>
           <th style="width:90px">判定</th>
           <th style="width:70px">状態</th>
           <th style="width:160px" onclick="sortBy('orgCategory')">発注機関</th>
@@ -854,6 +860,99 @@ function setJudgment(id,val,e){
   else if(before==='track'&&rec._judgment!=='track')logTrackAction(rec,'untrack','判定変更');
   save();rebuild();
 }
+// ─── 判定の一括変更（ログイン者なら誰でも可。対象は表示中の「未設定」案件のみ） ──────────
+const bulkSel=new Set();
+let _bulkUndo=null,_bulkUndoTimer=null,_bulkBusy=false;
+function bulkVisibleIds(){
+  // 画面に表示中（「さらに表示」で出した分まで）の未設定案件
+  return (_lastFilteredList||[]).slice(0,_renderLimit).filter(r=>!r._judgment).map(r=>r.id);
+}
+function pruneBulkSel(){
+  const ok=new Set(bulkVisibleIds());
+  for(const id of [...bulkSel])if(!ok.has(id))bulkSel.delete(id);
+  renderBulkBar();
+}
+function toggleBulk(id,on){
+  if(on)bulkSel.add(id);else bulkSel.delete(id);
+  renderBulkBar();
+}
+function toggleBulkAll(on){
+  bulkSel.clear();
+  if(on)bulkVisibleIds().forEach(id=>bulkSel.add(id));
+  renderTable(_lastFilteredList);
+  renderBulkBar();
+}
+function clearBulkSel(){bulkSel.clear();renderTable(_lastFilteredList);renderBulkBar();}
+function renderBulkBar(){
+  const bar=document.getElementById('bulkBar');if(!bar)return;
+  const all=document.getElementById('bulkAllChk');
+  const vis=bulkVisibleIds();
+  if(all){all.checked=vis.length>0&&bulkSel.size===vis.length;all.indeterminate=bulkSel.size>0&&bulkSel.size<vis.length;all.disabled=!vis.length;}
+  if(_bulkUndo){
+    bar.innerHTML='<span class="bulk-msg">'+_bulkUndo.ids.length+'件を'+(_bulkUndo.val==='track'?'🎯追跡案件':'🚫対象外')+'に変更しました</span>'
+      +'<button class="btn" style="font-size:12px;padding:4px 12px" onclick="undoBulkJudgment()">↩ 元に戻す</button>'
+      +'<button class="btn" style="font-size:12px;padding:4px 10px;margin-left:auto" onclick="dismissBulkUndo()">閉じる</button>';
+    bar.classList.add('show');return;
+  }
+  if(!bulkSel.size){bar.classList.remove('show');bar.innerHTML='';return;}
+  bar.innerHTML='<span class="bulk-msg">'+bulkSel.size+'件を選択中</span>'
+    +'<span style="color:var(--text3)">選択した未設定の案件をまとめて：</span>'
+    +'<button class="btn btn-primary" style="font-size:12px;padding:4px 12px" onclick="applyBulkJudgment(\'track\')">🎯 追跡案件にする</button>'
+    +'<button class="btn" style="font-size:12px;padding:4px 12px" onclick="applyBulkJudgment(\'out\')">🚫 対象外にする</button>'
+    +'<button class="btn" style="font-size:12px;padding:4px 10px;margin-left:auto" onclick="clearBulkSel()">選択を解除</button>';
+  bar.classList.add('show');
+}
+// 変更前にFirebaseの最新データを読み込み、他の人の変更を上書きしないようにする
+async function bulkFetchLatest(){
+  if(!(window._fbReady&&window._fbDb))return true;
+  const snap=await window._fbGet(window._fbRef(window._fbDb,'gyomu/recs'));
+  const v=snap.val();
+  if(v){recs=JSON.parse(v);seen=new Set(recs.map(x=>x.id));}
+  return true;
+}
+async function applyBulkJudgment(val){
+  if(!window._loggedIn){showToast('編集にはログインが必要です','warn');return;}
+  if(_bulkBusy||!bulkSel.size)return;
+  const label=val==='track'?'🎯追跡案件':'🚫対象外';
+  if(!confirm('選択した'+bulkSel.size+'件を「'+label+'」に変更します。よろしいですか？\n（未設定の案件のみが対象です）'))return;
+  _bulkBusy=true;
+  try{
+    try{await bulkFetchLatest();}
+    catch(e){showToast('最新データを取得できなかったため中止しました。通信状況をご確認ください','warn');return;}
+    const changed=[];let skipped=0;
+    for(const id of bulkSel){
+      const r=recs.find(x=>x.id===id);
+      if(!r||r._judgment){skipped++;continue;}// 削除済み・他の人が判定済みの案件は変更しない
+      r._judgment=val;changed.push(r);
+    }
+    bulkSel.clear();
+    if(!changed.length){rebuild();renderBulkBar();showToast('変更できる案件がありませんでした（他の人が先に判定済みの可能性があります）','warn');return;}
+    changed.forEach(r=>logTrackAction(r,val,'一括変更'));
+    save();rebuild();
+    clearTimeout(_bulkUndoTimer);
+    _bulkUndo={val,ids:changed.map(r=>r.id)};
+    _bulkUndoTimer=setTimeout(dismissBulkUndo,30000);
+    renderBulkBar();
+    showToast(changed.length+'件を'+label+'に変更しました'+(skipped?'（'+skipped+'件は他の人が判定済みのため変更しませんでした）':''),'success');
+  } finally {_bulkBusy=false;}
+}
+function dismissBulkUndo(){clearTimeout(_bulkUndoTimer);_bulkUndo=null;renderBulkBar();}
+async function undoBulkJudgment(){
+  if(!_bulkUndo||_bulkBusy)return;
+  const u=_bulkUndo;_bulkBusy=true;
+  try{
+    try{await bulkFetchLatest();}catch(e){}
+    let n=0;
+    for(const id of u.ids){
+      const r=recs.find(x=>x.id===id);
+      if(r&&r._judgment===u.val){r._judgment=null;n++;logTrackAction(r,u.val==='track'?'untrack':'unout','一括変更の取消');}
+    }
+    save();
+    clearTimeout(_bulkUndoTimer);_bulkUndo=null;
+    rebuild();renderBulkBar();
+    showToast(n+'件を未設定に戻しました','success');
+  } finally {_bulkBusy=false;}
+}
 function setFutyo(id,val){
   if(!window._canEdit){showToast('編集にはログインが必要です','warn');return;}
   const rec=recs.find(r=>r.id===id);
@@ -1005,16 +1104,18 @@ function applyKaisatsuKekka(){
   if(!rakusatsuSha){showToast('「落札者名」「契約者名」のどちらも認識できませんでした','warn');return;}
   // 業務名称・公告日の両方が完全一致する開札済案件を検索（空白差異は無視）
   const stripWs=s=>s.replace(/[\s　]+/g,'');
-  const target=recs.find(r=>r._status==='kaisatsu'&&stripWs(r.name)===stripWs(name)&&stripWs(r._koukokuDate||'')===stripWs(koukokuDate));
+  const matches=recs.filter(r=>stripWs(r.name)===stripWs(name)&&stripWs(r._koukokuDate||'')===stripWs(koukokuDate));
+  // 開札済を優先。開札CSVを未取込で「公告中」のままの案件にも登録できる
+  const target=matches.find(r=>r._status==='kaisatsu')||matches[0];
   if(!target){
-    showToast('業務名称・公告日が完全一致する開札済案件が見つかりませんでした：'+name,'warn');
+    showToast('業務名称・公告日が完全一致する案件が見つかりませんでした（案件名と公告日をご確認ください）：'+name,'warn');
     return;
   }
   target.rakusatsuSha=rakusatsuSha;
   target.date=todayDateStr();// 更新日は反映操作を行った当日の日付
   save();rebuild();
   document.getElementById('gyomuDetailTA').value='';
-  showToast('落札者名を登録しました'+(source==='契約者名'?'（契約者名から）':'')+'：'+target.name+' → '+rakusatsuSha,'success');
+  showToast('落札者名を登録しました'+(source==='契約者名'?'（契約者名から）':'')+(target._status==='kaisatsu'?'':'（※状態は公告中のまま）')+'：'+target.name+' → '+rakusatsuSha,'success');
 }
 
 // ─── フィルター・描画 ─────────────────────────
@@ -1072,6 +1173,7 @@ function applyFilters(){
   });
   renderTable(filtered);
   _lastFilteredList=filtered;
+  pruneBulkSel();
   document.getElementById('resultCount').textContent=filtered.length+'件';
   document.getElementById('emptyState').style.display=(recs.length===0)?'block':'none';
 }
@@ -1090,7 +1192,7 @@ function renderTable(data){
     const jClass=jVal==='track'?'j-track':jVal==='out'?'j-out':'j-none';
     const mobileLbl=J_LABELS[r._judgment]?('<span class="mobile-judgment-label badge '+J_LABELS[r._judgment].cls+'">'+J_LABELS[r._judgment].label+'</span>'):'<span class="mobile-judgment-label badge b-j-pending">― 未設定</span>';
     h+='<tr class="'+(r._status==='koukoku'?'is-koukoku':'is-kaisatsu')+'" data-id="'+r.id+'">'
-      +'<td><div class="tdi"><button class="exp-btn'+(isO?' open':'')+'" onclick="toggleRow(\''+r.id+'\')">▶</button></div></td>'
+      +'<td><div class="tdi" style="white-space:nowrap">'+(!r._judgment?'<input type="checkbox" class="bulk-chk" title="一括変更の対象に選択（未設定の案件のみ）" '+(bulkSel.has(r.id)?'checked ':'')+'onclick="event.stopPropagation();toggleBulk(\''+r.id+'\',this.checked)">':'<span style="display:inline-block;width:16px"></span>')+'<button class="exp-btn'+(isO?' open':'')+'" onclick="toggleRow(\''+r.id+'\')">▶</button></div></td>'
       +'<td><div class="tdi">'+mobileLbl+'<select class="judgment-select '+jClass+'" onclick="event.stopPropagation()" onchange="setJudgment(\''+r.id+'\',this.value,event)" title="判定を設定">'
       +'<option value="none"'+(jVal==='none'?' selected':'')+'>―未設定</option>'
       +'<option value="track"'+(jVal==='track'?' selected':'')+'>🎯追跡案件</option>'
@@ -1109,7 +1211,7 @@ function renderTable(data){
         +'<div class="det-item"><div class="lbl">入札方式</div><div class="val">'+esc(r.method)+'</div></div>'
         +'<div class="det-item"><div class="lbl">公告日</div><div class="val">'+esc(r._koukokuDate||'')+'</div></div>'
         +(r._status==='kaisatsu'?('<div class="det-item"><div class="lbl">開札日</div><div class="val">'+esc(r._kaisatsuDate||'')+'</div></div>'):'')
-        +(r._status==='kaisatsu'?('<div class="det-item"><div class="lbl">落札者名</div><div class="val">'+esc(r.rakusatsuSha||'（未登録）')+'</div></div>'):'')
+        +((r._status==='kaisatsu'||r.rakusatsuSha)?('<div class="det-item"><div class="lbl">落札者名</div><div class="val">'+esc(r.rakusatsuSha||'（未登録）')+'</div></div>'):'')
         +(r._status==='kaisatsu'?('<div class="det-item auth-required"><div class="lbl">紐付け操作</div><div class="val">'
           +'<button onclick="unlinkKaisatsu(\''+r.id+'\')" style="font-size:12px;padding:4px 14px;border:1px solid var(--warn);border-radius:4px;background:var(--warn-light);color:var(--warn);cursor:pointer;font-weight:600">🔓 開札情報を解除</button>'
           +'</div></div>'):'')
@@ -1148,7 +1250,7 @@ function renderLoadMoreBar(total,shownCount){
     bar.innerHTML='<span style="font-size:12px;color:var(--text3);margin-right:10px">'+shownCount+' / '+total+'件を表示中</span><button class="btn btn-primary" onclick="loadMoreRows()" style="font-size:12px;padding:6px 16px">さらに200件表示</button>';
   } else { bar.style.display='none';bar.innerHTML=''; }
 }
-function loadMoreRows(){_renderLimit+=200;renderTable(_lastFilteredList);}
+function loadMoreRows(){_renderLimit+=200;renderTable(_lastFilteredList);renderBulkBar();}
 function deleteRec(id){
   if(!window._canEdit){showToast('削除にはログインが必要です','warn');return;}
   if(!confirm('この案件を削除します。よろしいですか？'))return;
@@ -1339,11 +1441,11 @@ function showTrackLogDashboard(){
   div.innerHTML='<div class="approval-modal" id="trackLogModal"><div class="approval-box" style="max-width:900px">'
     +'<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><div style="font-size:16px;font-weight:600">📊 追跡案件の更新履歴（新しい順）</div>'
     +'<button class="btn" onclick="document.getElementById(\'trackLogModal\').remove()">閉じる</button></div>'
-    +'<div style="font-size:11px;color:var(--text3);margin-bottom:10px">判定を「追跡案件」に設定した（または解除した）アカウントと案件の記録です。この機能の導入以降の操作が対象です。</div>'
+    +'<div style="font-size:11px;color:var(--text3);margin-bottom:10px">判定を「追跡案件」に設定・解除した記録と、一括変更で「対象外」にした記録です。この機能の導入以降の操作が対象です。</div>'
     +'<div id="tlSummary" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"></div>'
     +'<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">'
     +'<select id="tlUser" onchange="renderTrackLog()" style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px"><option value="">すべてのアカウント</option></select>'
-    +'<select id="tlAction" onchange="renderTrackLog()" style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px"><option value="">設定・解除</option><option value="track">設定のみ</option><option value="untrack">解除のみ</option></select>'
+    +'<select id="tlAction" onchange="renderTrackLog()" style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px"><option value="">すべての操作</option><option value="track">追跡案件に設定</option><option value="untrack">追跡解除</option><option value="out">対象外に設定</option><option value="unout">対象外を取消</option></select>'
     +'<input id="tlQ" oninput="renderTrackLog()" placeholder="案件名で検索" style="flex:1;min-width:140px;padding:6px 10px;border:1px solid var(--border);border-radius:6px;font-size:12px">'
     +'</div>'
     +'<div id="tlList" style="font-size:13px">読み込み中…</div>'
@@ -1382,15 +1484,16 @@ function renderTrackLog(){
   const rows=_tlEntries.filter(e=>(!u||e.username===u)&&(!a||e.action===a)&&(!q||(e.recName||'').includes(q)));
   if(!rows.length){listEl.innerHTML='<span style="color:var(--text3)">該当する履歴がありません</span>';return;}
   listEl.innerHTML=rows.slice(0,500).map(e=>{
-    const isTrack=e.action==='track';
+    const ACT={track:['b-j-track','追跡案件','に設定'],untrack:['badge b-j-pending','追跡解除','に変更'],out:['badge b-j-out','対象外','に設定'],unout:['badge b-j-pending','未設定','に戻した']};
+    const ac=ACT[e.action]||ACT.untrack;
     return '<div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;padding:9px 4px;border-bottom:1px solid var(--border)">'
       +'<span style="color:var(--text3);font-size:12px">'+esc(tlFmt(e.at))+'</span>'
       +'<span style="color:#1a56a8;font-weight:600">'+tlWho(e.username)+'</span>'
       +'<span style="color:var(--text3)">が</span>'
       +'<span style="font-weight:600">'+esc(e.recName||'（案件名なし）')+'</span>'
       +'<span style="color:var(--text3)">を</span>'
-      +'<span class="'+(isTrack?'b-j-track':'badge b-j-pending')+'" style="font-size:11px;padding:2px 8px;border-radius:10px">'+(isTrack?'追跡案件':'追跡解除')+'</span>'
-      +'<span style="color:var(--text3)">に'+(isTrack?'設定':'変更')+(e.via&&e.via!=='判定変更'?'（'+esc(e.via)+'）':'')+'</span>'
+      +'<span class="'+ac[0]+'" style="font-size:11px;padding:2px 8px;border-radius:10px">'+ac[1]+'</span>'
+      +'<span style="color:var(--text3)">'+ac[2]+(e.via&&e.via!=='判定変更'?'（'+esc(e.via)+'）':'')+'</span>'
       +'</div>';
   }).join('')+(rows.length>500?'<div style="padding:8px;color:var(--text3);font-size:11px">最新500件を表示しています</div>':'');
 }
